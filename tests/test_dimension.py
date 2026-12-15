@@ -158,6 +158,22 @@ class VolumetricTest(unittest.TestCase):
         np.testing.assert_allclose(perlin.cloud(solid, pitch=3),
                                    [perlin.LOWER + [0.15, 0.15, 0.45]])
 
+    def test_an_uncropped_snapshot_keeps_its_canvas(self):
+        """A video frame is exactly ``figsize * dpi`` pixels, whatever the view shows."""
+        from PIL import Image
+
+        from ergodic_control_mppi.plotting.dimension import volumetric_snapshot
+
+        path = np.array([[0.0, 0.0, 1.0], [1.0, 0.5, 2.0]])
+        pillars = np.array([[3.0, 2.0, 0.5, 4.0]])
+        with tempfile.TemporaryDirectory() as directory:
+            written = volumetric_snapshot(path, pillars, np.asarray(MEANS),
+                                          np.asarray(COVARIANCES), LIMITS,
+                                          Path(directory) / "frame.png", azimuth=40.0,
+                                          dpi=40, figsize=(4, 2.25), crop=False)
+            with Image.open(written) as image:
+                self.assertEqual(image.size, (160, 90))
+
     def test_closed_loop_runs_in_3d(self):
         start = jnp.asarray([5.0, 0.0, 2.5, 0, 0, 0, 0, 0], jnp.float32)
         path = run_single(self.params, start, jnp.zeros((self.params.mppi.horizon, 4)),

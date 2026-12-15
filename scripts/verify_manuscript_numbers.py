@@ -159,17 +159,19 @@ check("certificate looseness", 5.56, np.median([float(r["looseness"]) for r in c
 
 
 print("--- timing ---")
-timing = json.loads((ROOT / "audit/timing_t150.json").read_text(encoding="utf-8"))
-stages = timing["stages"]
-check("isolated stage sum ms", 1.96, stages["accounted_ms"], 0.01)
-check("isolated/fused gap percent", 10.6, 100 * stages["residual_ms"] / stages["total_ms"], 0.01)
-check("end-to-end step ms", 2.65, timing["endtoend"]["with_memory"]["ms_median"], 0.01)
-check("fused step ms", 2.19, stages["total_ms"], 0.01)
-check("unattributed ms", 0.23, stages["residual_ms"], 0.02)
-check("rollout share percent", 64, 100 * stages["stages"]["rollouts_KT"]["ms_median"] / stages["total_ms"], 0.01)
-for name, claimed in (("rollouts_KT", 1.41), ("memory_P2", 0.22), ("sample_epsilon", 0.15),
-                      ("plan_T2", 0.11), ("attraction_T", 0.08)):
-    check(f"{name} ms", claimed, stages["stages"][name]["ms_median"], 0.01)
+# Onboard Jetson ticks from the ergodic_mppi repository's tests/sitl/tick_budget.py.
+TIMING = Path("results/campaign/timing")
+sih = json.loads((TIMING / "timing_orin_sih.json").read_text(encoding="utf-8"))
+planar = json.loads((TIMING / "timing_orin_planar.json").read_text(encoding="utf-8"))
+tick, share = sih["tick_ms"], sih["increment_ms"]
+check("onboard tick ms", 5.54, tick["median"], 0.002)
+check("onboard tick p99 ms", 5.67, tick["p99"], 0.002)
+check("onboard tick period percent", 28, 100 * tick["median"] / sih["period_ms"], 0.02)
+check("planar onboard tick ms", 5.10, planar["tick_ms"]["median"], 0.002)
+for label, claimed, names in (("rollouts", 46, ["rollouts"]), ("update", 27, ["update"]),
+                              ("reference field", 2, ["field"]),
+                              ("launch + transfer", 22, ["dispatch", "transfer"])):
+    check(f"onboard {label} percent", claimed, 100 * sum(share[n] for n in names) / tick["median"], 0.5 / claimed)
 
 print(f"\n{ok} verified, {bad} WRONG, {missing} not located in the manuscript text")
 if bad:

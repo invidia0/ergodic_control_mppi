@@ -54,7 +54,7 @@ followed by the first `T - 1` sampled positions. Their temporal increments are
 scored with the velocity-residual objective
 `sum(-dt * h(z_k) @ delta_z_k + 0.5 * ||delta_z_k||^2)`. The reference velocity
 `h(z_k)` is evaluated once on the horizon-wise median of those states and
-broadcast across rollouts. Before its speed gauge, the field is the gradient of
+broadcast across rollouts. Before speed normalization, the field is the gradient of
 the explicit scalar potential in `ergodic_control_mppi/mppi/field.py`: an
 analytic target-density score plus KDE repulsion from the fading executed trail
 and from the plan itself. Density and recent per-mode service schedule the
@@ -171,6 +171,7 @@ uv run python -m ergodic_control_mppi.experiments.dimension {clutter3d,scaling} 
 uv run python scripts/dimension_figure.py --pillars 20 --seed 0
 uv run python -m ergodic_control_mppi.experiments.bunny {run,figure} --help
 uv run python -m ergodic_control_mppi.experiments.perlin {run,figure} --help
+uv run python scripts/showcase_video.py {run,render,assemble} --map {pillars,perlin}
 ```
 
 The dimension studies fly the deployed profile with its position dimension
@@ -190,6 +191,14 @@ of `clutter3d` through Perlin noise thresholded to 10% of the slab, as a 0.1 m
 voxel grid. `run` scores certificate, contact, and altitude use; `figure`
 renders four frames of one stored path. Outputs default to `results/perlin/`.
 
+`scripts/showcase_video.py` makes the video material for both 3D maps. `run`
+flies 10 runs, each with a fresh map seed and a fresh randomly placed, tilted
+and sized three-mode target, and stores each path with its certificate series.
+`render --run i` writes a 1920x1080 clip with the camera turning at the paper's
+30° elevation, and `--certificate` adds the certificate-vs-bound clip.
+`assemble` writes `hero.mp4` (run 0 with the certificate inset) and `grid.mp4`
+(runs 1-9 in a 3x3 grid). Outputs default to `results/video/<map>/`.
+
 These runners write an adjacent `.manifest.json` containing resolved inputs,
 source hashes, and execution metadata. Resume requires matching provenance;
 incompatible outputs require a fresh output path or `--overwrite`.
@@ -201,8 +210,21 @@ uv run python scripts/run_t150_revision.py plan --bundle results/uav/T150
 uv run python scripts/run_t150_revision.py run --bundle results/uav/T150
 ```
 
-`scripts/report_figures.py` renders paired ablation effects. Timing outputs have
-provenance manifests and require `--overwrite` for replacement.
+`scripts/report_figures.py --output results/report` renders the manuscript's
+matplotlib figures from that bundle (ablation, baselines, certificate, the
+mechanism captures in `results/report/captures`) and the onboard step budget
+from `results/campaign/timing/timing_orin_sih.json`. `python -m
+ergodic_control_mppi.plotting.mechanism` renders the excess-focus figure. All of
+them share `plotting.style.paper_style`: Helvetica (Nimbus Sans) text at 7 pt,
+8 pt bold titles flush left, Computer Modern for maths symbols like the
+manuscript's equations (numbers stay Helvetica), at the IEEEtran column or text
+width. Timing outputs have provenance
+manifests and require `--overwrite` for replacement.
+
+`uv run python scripts/ras_tables.py OUTPUT_DIR` writes the manuscript's LaTeX
+table rows from the same bundle: baselines on both tiers (Fourier, occupancy
+MSE, MMD, contact, clearance, ms per step), mechanism knockouts, parameter
+sensitivity, and the target mass inside obstacles for each map.
 
 Trial CSV rows preserve the established scalar fields, including
 `team_ergodic_error`, `pairwise_overlap`, `safety_metric`,

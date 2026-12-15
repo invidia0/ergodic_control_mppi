@@ -27,6 +27,7 @@ from ergodic_control_mppi.plotting.style import (
     NEUTRAL,
     OUTSIDE_TICKS,
     PRIMARY,
+    figure_title,
     paper_style,
     save,
     sequential,
@@ -250,7 +251,7 @@ def _rho_excess(ctx, points, bandwidth: float) -> np.ndarray:
 
 
 def _trail(axis, ctx, linewidth: float = 2.0, zorder: int = 4, flat: str | None = None):
-    """The executed trail, fading soft blue-grey to near-black, plus the robot."""
+    """The executed trail, fading soft blue-grey to near-black, plus the robot (filled ``flat`` if given)."""
     memory = np.asarray(ctx["memory"])
     collection = None
     if flat is not None:
@@ -267,7 +268,7 @@ def _trail(axis, ctx, linewidth: float = 2.0, zorder: int = 4, flat: str | None 
         collection.set_array(recency[1:])
         collection.set_clim(0.0, 1.0)
         axis.add_collection(collection)
-    axis.plot(*ctx["position"], marker="o", markersize=6.5, color=ROBOT_COLOR,
+    axis.plot(*ctx["position"], marker="o", markersize=6.5, color=flat or ROBOT_COLOR,
               markeredgecolor=ROBOT_EDGE, markeredgewidth=1.0, zorder=zorder + 1)
     return collection
 
@@ -395,7 +396,7 @@ def figure_occupancy(ctx, output: Path) -> Path:
         _modes(axis, ctx)
         _map_axes(axis, ctx, ylabel=True)
         axis.set_title(rf"occupancy $o^{{h}}_t$,  $h={bandwidth:.2f}$")
-        _inline_colorbar(figure, axis, mesh, r"$o^{h_c}_t(\mathbf{z})$  [m$^{-2}$]")
+        _inline_colorbar(figure, axis, mesh, r"$o^{h}_t(\mathbf{z})$  [m$^{-2}$]")
         path = save(figure, output)
         plt.close(figure)
     return path
@@ -468,18 +469,18 @@ def _edge_profile(axis, coordinate, fields, vmax, excess_max, *, vertical: bool,
     gap_at = np.argmax(occupancy - excess_curve)
     specs = {
         "o": (occupancy, gap_at, OCCUPANCY_LABEL,
-              r"$o^{h_c}$", (0, 3), "center", "bottom"),
+              r"$o^{h}$", (0, 3), "center", "bottom"),
         "p": (target, np.argmax(target), TARGET_COLOR,
-              r"$p^\star_{h_c}$", (3, 3), "left", "bottom"),
+              r"$p_{h}^\star$", (3, 3), "left", "bottom"),
         "e": (excess_curve, np.argmax(excess_curve), ACCENT,
-              r"$e^{h_c}$", (3, 3), "left", "bottom"),
+              r"$e^{h}$", (3, 3), "left", "bottom"),
     }
     for name in labels:
         values, at, colour, text, offset, align, vertical_align = specs[name]
         peak = int(at)
         position = (values[peak], coordinate[peak]) if vertical else (coordinate[peak], values[peak])
         strip.annotate(text, xy=position, xytext=offset, textcoords="offset points",
-                       fontsize=8.0, color=colour, ha=align, va=vertical_align,
+                       color=colour, ha=align, va=vertical_align,
                        clip_on=False, zorder=6)
 
 
@@ -557,21 +558,21 @@ def figure_excess_focus(ctx, output: Path) -> Path:
         zoom.add_patch(plt.Circle(focus, radius, fill=False, edgecolor=CONSTRUCTION,
                                   linewidth=1.0, zorder=5))
         zoom.plot([focus[0], radius_end[0]], [focus[1], radius_end[1]],
-                  color=CONSTRUCTION, linewidth=0.9, linestyle=(0, (3, 2)), zorder=5)
+                  color=CONSTRUCTION, linewidth=0.9, zorder=5)
         zoom.plot(*focus, marker="o", markersize=3.2, color=CONSTRUCTION,
                   markeredgewidth=0, zorder=6)
         zoom.annotate(r"$\mathbf{m}_{i^\star}$", xy=focus, xytext=(-6, 5),
-                      textcoords="offset points", fontsize=7.5, color=CONSTRUCTION,
+                      textcoords="offset points", color=CONSTRUCTION,
                       ha="right", va="bottom", zorder=7)
-        radius_midpoint = 0.5 * (focus + radius_end)
-        # Offset along the normal of the radius segment, not straight up: a vertical
-        # offset leaves a slanted label lying across the dashed line it names.
-        label_offset = 13.0 * np.array([-np.sin(radius_angle), np.cos(radius_angle)])
-        zoom.annotate(r"$\sqrt{h_c/2}$", xy=radius_midpoint, xytext=tuple(label_offset),
-                      textcoords="offset points", fontsize=7.5, color=CONSTRUCTION,
-                      ha="center", va="bottom", zorder=7)
+        # Just outside the circle, along the spoke: a mid-spoke label collides
+        # with m_{i*} (the inward normal of a 35° radius points at that text).
+        zoom.annotate(r"$s_\star$", xy=radius_end, xytext=(5, 3),
+                      textcoords="offset points", color=CONSTRUCTION,
+                      ha="left", va="bottom", zorder=7)
         _modes(zoom, ctx)
         _map_axes(zoom, ctx, ylabel=True, limits=box)
+        for spine in zoom.spines.values():  # a map is framed, like every other map panel
+            spine.set_visible(True)
 
         # Locator thumbnail: the full workspace at reduced detail, standing in
         # for the separate context panel the earlier layout gave its own column.
@@ -605,8 +606,13 @@ def figure_excess_focus(ctx, output: Path) -> Path:
         # Omega is this crop -- is answered by the modes, the path and the box. The
         # panel's own surface is the background instead.
         locator.grid(False)
-        _target_contours(locator, ctx, levels=8, rule=0.25,
-                         rule_color=TARGET_LINE)
+        # The target as a continuous shade rather than level bands: at thumbnail
+        # size contour rings crowd into a tangle, while a smooth fill reads as
+        # three peaks at a glance.
+        loc_x, loc_y, loc_points = _grid(ctx, n=200)
+        loc_density = np.asarray(pdf(jnp.asarray(loc_points, jnp.float32), ctx["gmm"]))
+        locator.pcolormesh(loc_x, loc_y, loc_density.reshape(loc_x.shape), cmap=TARGET_CMAP,
+                           shading="gouraud", rasterized=True, zorder=1)
         # The executed path, flat: at thumbnail size the recency gradient of
         # `_trail` is not readable, and the shape is the only thing being asked for.
         locator.plot(memory[:, 0], memory[:, 1], color=INK, linewidth=0.45,
@@ -617,6 +623,7 @@ def figure_excess_focus(ctx, output: Path) -> Path:
         locator.set_xticks([])
         locator.set_yticks([])
         for spine in locator.spines.values():
+            spine.set_visible(True)
             spine.set_edgecolor("#A9ABB0")
             spine.set_linewidth(0.5)
         # The crop box is the darkest mark in the thumbnail, so its own frame is
@@ -630,10 +637,7 @@ def figure_excess_focus(ctx, output: Path) -> Path:
         # and the scale it is read at -- parallel with Fig. 1's occupancy panel. It
         # goes on the figure rather than the axes: `set_title` would land inside the
         # top edge profile, which is an inset and sits above the axes box.
-        figure.suptitle(
-            rf"Relative over-coverage $e^{{h_c}}$,  $h_c={bandwidth:.2f}$",
-            fontweight="bold",
-        )
+        figure_title(figure, rf"Relative over-coverage $e^{{h}}$, $h$ = {bandwidth:.2f}")
 
         # The arithmetic, on the two borders: labelled once, on the top edge.
         _edge_profile(zoom, xs, row, profile_max, excess_max, vertical=False,
@@ -686,9 +690,9 @@ def figure_memory_fields(ctx, output: Path) -> Path:
             width=0.005, headwidth=3.2, headlength=4.0, alpha=0.9, zorder=3,
         )
         axis.plot([], [], color=RECENCY_COLOR, linewidth=1.1,
-                  label=r"recency $\boldsymbol{\rho}^{h_c,\mathrm{rec}}_t$")
+                  label=r"recency $\boldsymbol{\rho}^{h,\mathrm{rec}}_t$")
         axis.plot([], [], color=FLOW_COLOR, marker=r"$\rightarrow$", linestyle="none",
-                  markersize=7, label=r"over-coverage $\boldsymbol{\rho}^{h_c,\mathrm{exc}}_t$")
+                  markersize=7, label=r"over-coverage $\boldsymbol{\rho}^{h,\mathrm{exc}}_t$")
 
         axis.plot(*ctx["position"], marker="o", markersize=5.5, color=ROBOT_COLOR,
                   markeredgecolor=ROBOT_EDGE, markeredgewidth=0.9, clip_on=False,
@@ -728,7 +732,7 @@ def figure_extra(ctx, output_dir: Path) -> list[Path]:
                           alpha=0.16, linewidth=0)
         axis.plot(xs, matched, color=TARGET_COLOR, linewidth=1.1)
         axis.plot(xs, raw, color=ACCENT, linewidth=1.0)
-        axis.annotate(r"$p^\star_{h_c}$", xy=(xs[300], matched[300]),
+        axis.annotate(r"$p_{h}^\star$", xy=(xs[300], matched[300]),
                       xytext=(3, 3), textcoords="offset points",
                       fontsize=6, color=TARGET_COLOR)
         axis.annotate(r"$p^\star$", xy=(xs[int(np.argmax(raw))], raw.max()),
