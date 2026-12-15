@@ -191,7 +191,7 @@ class ManuscriptPaletteTest(unittest.TestCase):
         from ergodic_control_mppi.plotting.style import DIVERGING_CMAP, POTENTIAL_CMAP
 
         self.assertIn("roma", DIVERGING_CMAP.name.lower())
-        self.assertEqual("RdYlBu_r", POTENTIAL_CMAP.name)
+        self.assertEqual("potential", POTENTIAL_CMAP.name)
 
     def test_density_ramp_is_white_to_jetblack(self):
         from ergodic_control_mppi.plotting.style import DENSITY_CMAP
@@ -342,6 +342,27 @@ class MechanismMapTest(unittest.TestCase):
             self.assertTrue(plan.exists())
             self.assertTrue(potential.exists())
             plt.close("all")
+
+
+class VolumetricShellTest(unittest.TestCase):
+    def test_filled_shell_matches_its_outline(self):
+        from ergodic_control_mppi.plotting import dimension
+
+        figure = plt.figure()
+        axes = figure.add_subplot(111, projection="3d")
+        surfaces, lines = [], []
+        plot_surface, plot = axes.plot_surface, axes.plot
+        axes.plot_surface = lambda *a, **k: surfaces.append(a) or plot_surface(*a, **k)
+        axes.plot = lambda *a, **k: lines.append(a) or plot(*a, **k)
+        mean = np.array([0.0, 0.0, 2.0])
+        dimension._draw_scene(axes, np.zeros((0, 4)), np.zeros((2, 3)), [mean],
+                              [np.diag([4.0, 1.0, 0.25])], 0.0, 4.0, -75.0,
+                              plt.get_cmap("Greys"), 0.0, 1.0)
+        plt.close(figure)
+        # The major principal axis runs along x and ends on the 2.5-sigma surface.
+        reach = max(np.max(line[0]) for line in lines)
+        # Within the sphere mesh's facet error; a 1-sigma fill would be 2.5x short.
+        self.assertAlmostEqual(np.max(surfaces[0][0]), reach, delta=0.1)
 
 
 if __name__ == "__main__":

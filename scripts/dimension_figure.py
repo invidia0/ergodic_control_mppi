@@ -28,11 +28,11 @@ def main() -> None:
 
     stored = np.load(arguments.paths / f"volumetric_{arguments.pillars}_s{arguments.seed}.npz")
     params = load_config(PROFILE).controller
-    means, covariances, weights = target_3d(params)
+    means, covariances, _ = target_3d(params)
     step = PATH_STRIDE * float(params.model.delta_t)
     path = stored["path"][: int(round(arguments.until / step)) + 1]
     written = volumetric_snapshot(path, stored["pillars"], means, covariances,
-                                  weights, LIMITS_3D, arguments.output,
+                                  LIMITS_3D, arguments.output,
                                   azimuth=arguments.azimuth, elevation=arguments.elevation)
     print(f"wrote {wrap_pdf(written)}")
 

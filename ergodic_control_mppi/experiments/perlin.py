@@ -79,14 +79,14 @@ def perlin(points: np.ndarray, seed: int) -> np.ndarray:
 
 
 @lru_cache(maxsize=1)
-def world() -> dict:
-    """The map, the controller's voxel grid and the certificate's target, from the constants."""
+def world(seed: int = MAP_SEED) -> dict:
+    """The map, the controller's voxel grid and the certificate's target for one noise seed."""
     params = load_config(PROFILE).controller
     axes = [LOWER[k] + (np.arange(SHAPE[2 - k]) + 0.5) * VOXEL for k in (2, 1, 0)]
     z, y, x = np.meshgrid(*axes, indexing="ij")
     points = np.stack([x, y, z], -1)
     unit = points.reshape(-1, 3) / FEATURE
-    noise = sum(ATTENUATION / it * perlin(2.0 ** (it - 1) * unit, MAP_SEED)
+    noise = sum(ATTENUATION / it * perlin(2.0 ** (it - 1) * unit, seed)
                 for it in range(1, OCTAVES + 1)).reshape(SHAPE)
     solid = noise > np.quantile(noise, 1.0 - FILL)  # mockamap's rule
     solid &= np.linalg.norm(points - START_3D, axis=-1) > START_CLEAR
@@ -95,17 +95,32 @@ def world() -> dict:
     start = _cells(np.asarray([START_3D]), LOWER, SHAPE)
     flyable, _ = label(~blocked)
     free, _ = label(~solid)
-    # The certificate's support: the target on a lattice of the free space the start reaches.
-    means, covariances, weights = target_3d(params)
+    reachable = free == free[start][0]
+    lattice, target, mass = support(reachable, *target_3d(params))
+    return {"solid": solid, "clearance": clearance, "blocked": blocked, "reachable": reachable,
+            "support": lattice, "target": target,
+            "solid_share": float(solid.mean()),
+            "flyable_share": float((flyable == flyable[start][0]).sum() / (~blocked).sum()),
+            "support_mass": mass}
+
+
+def support(reachable: np.ndarray, means, covariances, weights):
+    """
+    The certificate's support: the target on a lattice of the free space the start reaches.
+
+    Args:
+            reachable: Voxels ``(Z, Y, X)`` connected to the start through free space.
+            means, covariances, weights: The 3D target mixture.
+    Returns:
+            Support points ``(S, 3)``, their weights ``(S,)`` summing to one, and the share of
+            the lattice's target mass they keep.
+    """
     lattice = np.stack(np.meshgrid(*[np.linspace(lo, hi, int(round((hi - lo) / GRID_PITCH)) + 1)
                                      for lo, hi in LIMITS_3D], indexing="ij"), -1).reshape(-1, 3)
     density = sum(w * _normal(lattice, m, c) for w, m, c in zip(weights, means, covariances))
-    keep = (free == free[start][0])[_cells(lattice, LOWER, SHAPE)] & (density > 0.0)
-    return {"solid": solid, "clearance": clearance, "blocked": blocked,
-            "support": lattice[keep], "target": density[keep] / density[keep].sum(),
-            "solid_share": float(solid.mean()),
-            "flyable_share": float((flyable == flyable[start][0]).sum() / (~blocked).sum()),
-            "support_mass": float(density[keep].sum() / density.sum())}
+    keep = reachable[_cells(lattice, LOWER, SHAPE)] & (density > 0.0)
+    return (lattice[keep], density[keep] / density[keep].sum(),
+            float(density[keep].sum() / density.sum()))
 
 
 def score(path: np.ndarray, bandwidth: float) -> dict:
@@ -171,14 +186,14 @@ def figure(paths: Path, seed: int, output: Path, times, azimuth: float,
 
     params = load_config(PROFILE).controller
     solid = world()["solid"]
-    means, covariances, weights = target_3d(params)
+    means, covariances, _ = target_3d(params)
     path = np.load(paths / f"s{seed}.npz")["path"]
     step = PATH_STRIDE * float(params.model.delta_t)
     points = cloud(solid)
     for time in times:
         frame = output.with_name(f"{output.stem}_t{time:g}{output.suffix}")
         written = perlin_snapshot(path[: int(round(time / step)) + 1], points, means,
-                                  covariances, weights, LIMITS_3D, solid, LOWER, VOXEL, frame,
+                                  covariances, LIMITS_3D, solid, LOWER, VOXEL, frame,
                                   azimuth=azimuth, elevation=elevation)
         print(f"wrote {wrap_pdf(written)}")
 

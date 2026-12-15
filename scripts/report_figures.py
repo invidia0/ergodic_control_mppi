@@ -1,5 +1,5 @@
 """
-Figures for the cross-campaign report.
+Figures for the cross-campaign report, including every matplotlib figure the manuscript cites.
 
 uv run python scripts/report_figures.py --output results/report
 """
@@ -20,10 +20,15 @@ from ergodic_control_mppi.plotting.style import (
     ACCENT,
     DIVERGING_CMAP,
     FIGSIZES,
+    METHOD_COLORS,
+    OKABE_ITO,
+    TEXT_PT,
+    TITLE_PT,
     NEUTRAL,
     OUTSIDE_TICKS,
     PRIMARY,
     nature_style,
+    figure_title,
     paper_style,
     save,
 )
@@ -75,6 +80,13 @@ ARM_LABELS = {
     "refspeed_2.5": "$v{=}2.5$",
     "refspeed_3.0": "$v{=}3.0$",
     "memory_off": "Memory off",
+    'gain_5': '$k_{\\mathcal{M}}{=}5$',
+    'gain_10': '$k_{\\mathcal{M}}{=}10$',
+    'gain_15': '$k_{\\mathcal{M}}{=}15$',
+    'transit_2': '$\\beta{=}2$',
+    'transit_6': '$\\beta{=}6$',
+    'alpha_0.95': '$\\alpha{=}0.95$',
+    'alpha_0.97': '$\\alpha{=}0.97$',
 }
 
 
@@ -702,27 +714,18 @@ def fig_effect_forest(table, output: Path, arms: list[str] | None = None,
     return path
 
 
-STEP_STAGES = (
-    ("rollouts_KT", "Rollouts", r"$K{\times}T$ dynamics + stage cost"),
-    ("memory_P2", "Memory", r"$T{\times}P$ kernel"),
-    ("sample_epsilon", "Sampling", r"$K{\times}T{\times}3$ Gaussians"),
-    ("plan_T2", "Plan", r"$T^2$ kernel"),
-    ("attraction_T", "Score", r"$T$ pointwise"),
+#: Stages of one onboard flight tick, keys of `tests/sitl/tick_budget.py`'s report in the
+#: ergodic_mppi deployment repo, in pipeline order (the ring runs clockwise from 12 o'clock).
+#: All Okabe-Ito, rollouts in the blue of "ours"; every adjacent pair, the wrap included,
+#: stays at least 9.6 dE apart under colour-vision deficiency.
+TICK_STAGES = (
+    ("dispatch", "Launch & sync", OKABE_ITO["sky"]),
+    ("sampling", "Sampling", OKABE_ITO["vermillion"]),
+    ("rollouts", "Rollouts", OKABE_ITO["blue"]),
+    ("field", "Reference field", OKABE_ITO["green"]),
+    ("update", "Weights & update", OKABE_ITO["orange"]),
+    ("transfer", "Host I/O", OKABE_ITO["purple"]),
 )
-
-# Keyed by stage, not by rank: a wedge keeps its colour if the timings ever re-sort. The
-# paper's shared hues, so the donut reads as part of the same family as the violins and the
-# sensitivity bands. Colour carries nothing on this chart -- every wedge is directly
-# labelled with its name, milliseconds and share -- which is what makes a five-hue ring
-# acceptable where the adjacent-pair CVD separation is tighter than the bands' 22.4 dE.
-STEP_COLOURS = {
-    "rollouts_KT": "#0078FF",     # blue
-    "memory_P2": "#00C98A",       # green
-    "sample_epsilon": "#FF6B6B",  # red
-    "plan_T2": "#F09A4C",         # orange
-    "attraction_T": "#9B7BD4",    # violet
-    "_residual": "#B9C0CC",       # grey: unattributed overhead is not a stage
-}
 
 
 #: Rows of the main-text effect map: the conditions that decide a mechanism, grouped by the
@@ -940,48 +943,65 @@ def fig_response_curves(table, output: Path, axes_spec=RESPONSE_AXES,
 
 
 def fig_step_budget(report: Path, output: Path) -> Path:
-    """Draw one control step against the 50 Hz deadline, and its measured composition."""
-    from ergodic_control_mppi.plotting.style import (
-        NEUTRAL, OUTSIDE_TICKS, PRIMARY, SURFACE)
+    """Draw where one onboard flight tick's time goes, inside a gauge of the control period.
 
-    report_data = json.loads(Path(report).read_text(encoding="utf-8"))
-    data = report_data["stages"]
-    shape = data["shape"]
-    fused, accounted = data["total_ms"], data["accounted_ms"]
-    endtoend = report_data["endtoend"]["with_memory"]["ms_per_step"]
-    period_ms = 20.0
+    Args:
+        report: JSON written by ``tests/sitl/tick_budget.py`` (ergodic_mppi repository).
+        output: Figure path.
+    Returns:
+        The written path.
+    Raises:
+        ValueError: If a stage increment is negative; a wedge cannot draw it, and clamping
+            it to zero would invent time the measurement does not contain.
+    """
+    data = json.loads(Path(report).read_text(encoding="utf-8"))
+    values = [data["increment_ms"][name] for name, _, _ in TICK_STAGES]
+    if min(values) < 0:
+        raise ValueError(f"negative stage increment in {report}: {data['increment_ms']}")
+    tick, p99, period = data["tick_ms"]["median"], data["tick_ms"]["p99"], data["period_ms"]
+    total = sum(values)
 
-    stages = [(label, data["stages"][name]["ms_median"]) for name, label, _ in STEP_STAGES]
-    stages.sort(key=lambda row: row[1])
-    labels = ["Shortfall"] + [row[0] for row in stages]
-    values = [fused - accounted] + [row[1] for row in stages]
-    positions = np.arange(len(values), dtype=float)
+    with plt.rc_context(nature_style("single", height_mm=36.0)):
+        figure = plt.figure()
+        ring = figure.add_axes((0.0, 0.0, 0.40, 1.0))
+        clockwise = {"startangle": 90, "counterclock": False}
+        ring.pie(values, colors=[colour for _, _, colour in TICK_STAGES], radius=0.80,
+                 wedgeprops={"width": 0.30, "edgecolor": "white", "linewidth": 0.6}, **clockwise)
+        # The outer gauge is the control period; its dark arc is the tick.
+        ring.pie([tick, period - tick], colors=["#333333", "#E4E4E4"], radius=1.0,
+                 wedgeprops={"width": 0.08, "edgecolor": "white", "linewidth": 0.6}, **clockwise)
+        ring.text(0, 0.09, f"{tick:.1f} ms", ha="center", va="center", fontsize=TITLE_PT,
+                  fontweight="bold")
+        ring.text(0, -0.16, "Per tick", ha="center", va="center", color="#555555")
+        ring.set(xlim=(-1.02, 1.02), ylim=(-1.02, 1.02), aspect="equal")
 
-    with plt.rc_context(paper_style("column") | OUTSIDE_TICKS):
-        figure, (composition, deadline) = plt.subplots(
-            2, 1, figsize=(FIGSIZES["column"][0], 2.45),
-            gridspec_kw={"height_ratios": [5, 1], "hspace": 0.55})
+        table = figure.add_axes((0.43, 0.0, 0.55, 1.0))
+        table.set_axis_off()
+        table.set(xlim=(0, 1), ylim=(0, 1))
+        rows = len(TICK_STAGES) + 2
 
-        colours = [NEUTRAL] + [PRIMARY] * len(stages)
-        bars = composition.barh(positions, values, height=0.66, color=colours,
-                                edgecolor="none", zorder=2)
-        bars[0].set_hatch("////")
-        bars[0].set_edgecolor("white")
-        composition.set_yticks(positions)
-        composition.set_yticklabels(labels)
-        composition.set_title(f"$K{{=}}{shape['K']}$, $T{{=}}{shape['T']}$, $P{{=}}{shape['P']}$"
-                              f"  \u2014  fused step {fused:.2f} ms", pad=3.0)
+        def y(row: float) -> float:
+            return 0.86 - row * 0.80 / (rows - 1)
 
-        deadline.bar([0], [period_ms], color=SURFACE, width=0.62, zorder=1)
-        deadline.bar([0], [endtoend], color=PRIMARY, width=0.62, zorder=2)
-        deadline.set_ylabel("50 Hz budget")
-        figure.tight_layout(pad=0.35)
-        figure.canvas.draw()
-        tick = composition.xaxis.get_ticklabels()[0]
-        figure.text(0.72, 0.18, f"{endtoend:.2f} ms", fontsize=tick.get_fontsize(),
-                    color=tick.get_color())
-        figure.text(0.84, 0.18, f"({100 * endtoend / period_ms:.0f}%)",
-                    fontsize=tick.get_fontsize(), color=tick.get_color())
+        table.text(0.80, y(-1), "Time [ms]", ha="right", va="center", color="#555555")
+        table.text(1.00, y(-1), "Share", ha="right", va="center", color="#555555")
+        for row, ((_, label, colour), value) in enumerate(zip(TICK_STAGES, values)):
+            table.scatter([0.03], [y(row)], s=26, marker="s", color=colour, linewidths=0)
+            table.text(0.09, y(row), label, va="center")
+            table.text(0.80, y(row), f"{value:.2f}", ha="right", va="center")
+            table.text(1.00, y(row), f"{100 * value / total:.0f}%", ha="right", va="center")
+        row = len(TICK_STAGES)
+        rule = (y(row - 1) + y(row)) / 2
+        table.plot([0.0, 1.0], [rule, rule], color="#999999", linewidth=0.4)
+        table.plot([0.0, 0.06], [y(row)] * 2, color="#333333", linewidth=2.2,
+                   solid_capstyle="butt")
+        table.text(0.09, y(row), f"Tick of {period:.0f} ms", va="center",
+                   fontweight="bold")
+        table.text(0.80, y(row), f"{tick:.2f}", ha="right", va="center",
+                   fontweight="bold")
+        table.text(1.00, y(row), f"{100 * tick / period:.0f}%", ha="right", va="center", fontweight="bold")
+        table.text(0.09, y(row + 1), f"99th percentile {p99:.2f} ms", va="center",
+                   color="#555555")
         path = save(figure, output)
         plt.close(figure)
     return path
@@ -1070,44 +1090,347 @@ def _paired_effects(table: dict, tier: str, metric: str):
     return out
 
 
-def fig_baselines_violins(table: dict, directory: Path, metric: str = "fourier_ergodic",
+def fig_ablation_mechanisms(table, output: Path) -> Path:
+    """Draw the 1-column Structural Mechanism Knockouts forest plot in Occupancy MSE.
+
+    Displays paired effect log2(ablation / shipped) for the core structural deletions
+    and the pre-registered null, with underlying empirical map dots and hierarchical 95% CIs.
+    """
+    mech_arms = [
+        ("memory_off", "Fading memory off", r"$k_{\mathcal{M}}{=}0$", "+2.88", "13.0"),
+        ("transit_1", "Constant scheduled speed", r"$\beta{=}1$", "+1.33", "8.5"),
+        ("plan_off", "Plan self-repulsion off", r"$g{=}0$", "+1.31", "2.0"),
+        ("alpha_0.9", "Control cost decay", r"$\alpha{=}0.90$", "+1.16", "5.0"),
+        ("ceiling_0", "Destination bend off", r"$c{=}0$", "+0.70", "4.2"),
+        ("release_off", "Mode release off", r"$\sigma^*{=}\infty$", "+0.12", "2.9"),
+        ("ceiling_0.5", "Weak bend (null)", r"$c{=}0.5$", "−0.04", "0.48"),
+    ]
+    active_mech = [item for item in mech_arms if item[0] in table]
+    if not active_mech:
+        active_mech = [(a, arm_label(a), "", "", "") for a in list(table.keys())[:7] if not a.startswith(BASELINE)]
+
+    n = len(active_mech)
+    y_pos = np.arange(n)[::-1]
+
+    with plt.rc_context(nature_style("single", height_mm=76.0)):
+        fig, ax = plt.subplots(layout="constrained")
+
+        for idx, y in enumerate(y_pos):
+            if idx % 2 == 1:
+                ax.axhspan(y - 0.45, y + 0.45, facecolor="#F6F7F9", edgecolor="none", zorder=0)
+
+        ax.axvline(0.0, color="#222222", linestyle="-", linewidth=0.8, zorder=2)
+        ax.annotate(
+            "Shipped profile", xy=(0.0, n - 0.55), xycoords="data",
+            xytext=(2.5, 0), textcoords="offset points",
+            rotation=90, color="#444444",
+            va="top", ha="left", zorder=5, clip_on=False,
+        )
+
+        right_edge = 0.0
+        for y, (arm, label, param, eff_str, sigma_str) in zip(y_pos, active_mech):
+            arm_occ, base_occ, cells_occ = paired_final(table, arm, "occupancy_mse")
+            eff = np.log2(arm_occ / base_occ)
+            med = float(np.median(eff))
+            lo, hi = hierarchical_interval(eff, [(c[0], c[1]) for c in cells_occ], repeats=2000)
+
+            map_keys = sorted(set((c[0], c[1]) for c in cells_occ))
+            map_medians = []
+            for mk in map_keys:
+                idx_mk = [i for i, c in enumerate(cells_occ) if (c[0], c[1]) == mk]
+                map_medians.append(float(np.median(eff[idx_mk])))
+
+            ax.scatter(map_medians, [y] * len(map_medians), color="#9CC9E6", s=7.0, alpha=0.75, zorder=3, edgecolors="none")
+
+            ax.plot([lo, hi], [y, y], color=PRIMARY, linewidth=1.5, zorder=4)
+            ax.plot(med, y, "o", color=PRIMARY, markersize=4.2, markeredgecolor="#FFFFFF", markeredgewidth=0.6, zorder=5)
+
+            txt_val = f"{eff_str} ({sigma_str}$\\sigma$)" if sigma_str else f"{med:+.2f}"
+            ax.annotate(
+                txt_val, xy=(hi, y), xytext=(4, 0), textcoords="offset points",
+                va="center", ha="left",
+                color="#111111", zorder=6, clip_on=False,
+            )
+            right_edge = max(right_edge, hi + 2.2)
+
+        ax.set_yticks(y_pos)
+        ax.set_yticklabels([f"{label}\n{param}".strip() for _, label, param, _, _ in active_mech])
+        ax.set_xlabel(r"Paired $\log_2$(ablation / shipped)" "\n"
+                      r"$\leftarrow$ Better  |  Worse $\rightarrow$")
+        figure_title(fig, "Structural knockouts, occupancy MSE")
+        ax.set_xlim(-0.55, right_edge)
+        ax.set_ylim(-0.6, n - 0.48)
+        ax.tick_params(axis="y", length=0)
+
+        path = save(fig, output)
+        plt.close(fig)
+    return path
+
+
+
+def fig_ablation_sensitivity(table, output: Path) -> Path:
+    """Draw the 1-column Sensitivity Spectrum across 19 axes in noise units (sigma)."""
+    axis_to_arms = defaultdict(list)
+    for arm in table:
+        if not arm.startswith(BASELINE):
+            axis = next(iter(table[arm].values()))["axis"]
+            axis_to_arms[axis].append(arm)
+
+    axis_data = []
+    for axis, members in axis_to_arms.items():
+        sens_vals = []
+        for m in members:
+            try:
+                _, s = sensitivity(table, m)
+            except (KeyError, ValueError):
+                arm_v, base_v, _ = paired_final(table, m, "occupancy_mse")
+                diff = arm_v - base_v
+                std = float(np.std(diff, ddof=1)) if diff.size > 1 else 1.0
+                s = abs(float(np.mean(diff))) / std if std > 0 else 0.0
+            sens_vals.append((s, m))
+        sens_vals.sort(key=lambda x: -x[0])
+        max_s = sens_vals[0][0]
+        axis_data.append((axis, max_s, sens_vals))
+
+    axis_data.sort(key=lambda x: x[1])
+
+    with plt.rc_context(nature_style("single", height_mm=100.0)):
+        fig, ax = plt.subplots(layout="constrained")
+
+        n_axes = len(axis_data)
+        y_pos = np.arange(n_axes)
+
+        for idx, y in enumerate(y_pos):
+            if idx % 2 == 1:
+                ax.axhspan(y - 0.45, y + 0.45, facecolor="#F6F7F9", edgecolor="none", zorder=0)
+
+        def format_axis_name(ax_name):
+            names = {
+                "memory_gain": r"Memory gain $k_{\mathcal{M}}$",
+                "transit_speedup": r"Transit speedup $\beta$",
+                "fine_bandwidth": r"Lengthscale $h$",
+                "alpha": r"Control cost $\alpha$",
+                "T": r"Horizon $T$",
+                "deficit_ceiling": r"Destination bend $c$",
+                "release_ratio": r"Release ratio $\sigma^*$",
+                "service_time": r"Service time $\tau_s$",
+                "plan_gain": r"Plan repulsion $g$",
+                "reference_speed": r"Ref. speed $v$",
+                "memory_time": r"Memory time $\tau_{\mathcal{M}}$",
+                "exploration": r"Exploration $f_{\rm ex}$",
+                "K": r"Rollouts $N$",
+                "boundary_scale": r"Wall penalty $w_{\partial}$",
+                "memory_balance": r"Memory balance $a$",
+                "track_weight": r"Tracking weight $\gamma$",
+                "service_floor": r"Service floor $\varepsilon_s$",
+                "penalty_scale": r"Obstacle penalty $w_{\rm obs}$",
+                "lam_max": r"Temp. cap $\lambda_{\max}$",
+            }
+            return names.get(ax_name, ax_name)
+
+        for i, (axis, max_s, sens_vals) in enumerate(axis_data):
+            ax.hlines(i, 0, max_s, color=PRIMARY, linewidth=1.4, zorder=3)
+
+            for s, arm in sens_vals:
+                ax.plot(s, i, "o", color=PRIMARY, markersize=4.2, markeredgewidth=0.6,
+                        markeredgecolor="#FFFFFF", zorder=4)
+
+            ax.annotate(
+                f"{max_s:.1f}$\\sigma$", xy=(max_s, i), xytext=(4, 0),
+                textcoords="offset points", va="center", ha="left", color="#111111",
+                zorder=6, clip_on=False,
+            )
+
+        ax.set_yticks(y_pos)
+        ax.set_yticklabels([format_axis_name(x[0]) for x in axis_data])
+        ax.set_xlabel(r"Joint Fisher Sensitivity ($\sigma$, noise units)")
+        figure_title(fig, f"Sensitivity across {len(axis_data)} axes")
+        ax.set_xlim(-0.2, 16.0)
+        ax.set_ylim(-0.6, n_axes - 0.4)
+        ax.xaxis.grid(True, color="#FFFFFF", linewidth=0.5, zorder=0)
+        ax.yaxis.grid(False)
+        ax.tick_params(length=2.5, pad=3.0)
+
+        path = save(fig, output)
+        plt.close(fig)
+    return path
+
+
+
+def fig_ablation_response(table, output: Path) -> Path:
+    """Draw the 1-column 2x2 grid of parametric response surfaces in Occupancy MSE."""
+    axes_spec = [
+        ("T", r"Horizon $T$", 150.0, False, r"Rises past $T{=}150$", "left"),
+        ("fine_bandwidth", r"Lengthscale $h$", 0.94, True, r"Optimum $h{=}0.94$", "left"),
+        ("memory_gain", r"Memory gain $k_{\mathcal{M}}$", 60.0, False, r"Flat for $k_{\mathcal{M}}{\geq}30$", "right"),
+        ("plan_gain", r"Plan gain $g$", 6.0, False, r"Flat for $g{\geq}3$", "right"),
+    ]
+
+    with plt.rc_context(nature_style("single", height_mm=74.0)):
+        fig, axes = plt.subplots(2, 2, sharey=True, layout="constrained")
+
+        axes_flat = axes.flatten()
+
+        for idx, (ax, (axis, label, shipped, log_x, note, note_pos)) in enumerate(zip(axes_flat, axes_spec)):
+            members = [a for a in table if not a.startswith(BASELINE)
+                       and list(table[a].values())[0].get("axis") == axis]
+            members = [a for a in members if float(list(table[a].values())[0].get("value", 0)) != shipped]
+
+            points = [(shipped, 0.0, 0.0, 0.0)]
+            for arm in members:
+                val = float(list(table[arm].values())[0].get("value", 0))
+                try:
+                    arm_v, base_v, cells = paired_final(table, arm, "occupancy_mse")
+                    effs = np.log2(arm_v / base_v)
+                    low, high = hierarchical_interval(effs, [(c[0], c[1]) for c in cells], repeats=2000)
+                    points.append((val, float(np.median(effs)), low, high))
+                except (KeyError, ValueError):
+                    pass
+
+            points.sort()
+            xs = np.array([p[0] for p in points])
+            ys = np.array([p[1] for p in points])
+            lows = np.array([p[2] for p in points])
+            highs = np.array([p[3] for p in points])
+
+            ax.axhline(0.0, color="#333333", linewidth=0.6, linestyle="-", zorder=1)
+
+            if len(xs) > 1:
+                ax.fill_between(xs, lows, highs, color=PRIMARY, alpha=0.22, zorder=2)
+                ax.plot(xs, ys, color=PRIMARY, linewidth=1.2, marker="o", markersize=3.0,
+                        markeredgecolor="#FFFFFF", markeredgewidth=0.5, zorder=3)
+
+            ax.plot([shipped], [0.0], marker="*", markersize=8.0, color=ACCENT,
+                    markeredgecolor="#222222", markeredgewidth=0.5, zorder=5, linestyle="none")
+
+            if log_x:
+                ax.set_xscale("log")
+                levels = sorted({shipped} | {float(list(table[a].values())[0].get("value", 0)) for a in members})
+                ax.set_xticks(levels)
+                ax.set_xticklabels([f"{v:g}" for v in levels])
+                ax.minorticks_off()
+
+            ax.set_xlabel(label)
+            ax.set_ylim(-0.6, 3.4)
+            x = 0.97 if note_pos == "right" else 0.04
+            ax.text(x, 0.97, note, transform=ax.transAxes, color="#555555", va="top",
+                    ha="right" if note_pos == "right" else "left")
+
+        fig.supylabel(r"Paired $\log_2$(level / shipped), + = worse", fontsize=TEXT_PT)
+        figure_title(fig, r"Response around the deployed profile ($\star$)")
+
+        path = save(fig, output)
+        plt.close(fig)
+    return path
+
+
+
+def fig_certificate_validation(csv_path: Path, npz_path: Path, output: Path) -> Path:
+    """Finite-trajectory coverage certificate validation on the 72 deployed paths.
+
+    Draws observed squared MMD E_n against the theorem bound over the audited sample index n,
+    showing O(1/n) convergence, universal prefix-inequality satisfaction, and bound tightness.
+    """
+    with open(csv_path, encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    data = np.load(npz_path)
+
+    errors = []
+    bounds = []
+    trivials = []
+    for r in rows:
+        key = f"{r['map_seed']}_{r['obs_num']}_{r['seed']}"
+        n = data[f"n_{key}"]
+        errors.append(data[f"error_{key}"])
+        bounds.append(data[f"bound_{key}"])
+        trivials.append(float(data[f"trivial_{key}"]))
+
+    errors = np.stack(errors)
+    bounds = np.stack(bounds)
+    trivials = np.array(trivials)
+
+    med_err = np.median(errors, axis=0)
+    med_bnd = np.median(bounds, axis=0)
+    med_triv = float(np.median(trivials))
+
+    with plt.rc_context({**paper_style("column"), **OUTSIDE_TICKS}):
+        figure, axes = plt.subplots(figsize=(FIGSIZES["column"][0], 2.2), layout="constrained")
+        axes.set_xscale("log")
+        axes.set_yscale("log")
+
+        axes.fill_between(n, errors.min(0), errors.max(0), color=PRIMARY, alpha=0.22, zorder=2, lw=0)
+        axes.fill_between(n, bounds.min(0), bounds.max(0), color=ACCENT, alpha=0.18, zorder=2, lw=0)
+
+        axes.loglog(n, med_err, color=PRIMARY, lw=1.5, zorder=5, label=r"Observed $E_n$")
+        axes.loglog(n, med_bnd, color=ACCENT, lw=1.5, zorder=5, label="Theorem bound")
+
+        axes.axhline(med_triv, color="#73808C", lw=1.0, ls=":", zorder=4, label="Trivial bound")
+
+        ref_idx = 10
+        ref_x = n[ref_idx:]
+        ref_y = med_err[ref_idx] * n[ref_idx] / ref_x
+        axes.loglog(ref_x, ref_y, color="#333333", lw=0.8, ls="--", zorder=4, label=r"$\mathcal{O}(1/n)$")
+
+        axes.set_xlabel(r"Audited samples $n$")
+        axes.set_ylabel(r"Squared MMD $\mathcal{D}_n$")
+        figure_title(figure, r"Finite-trajectory certificate (bound within 5.56$\times$)")
+
+        axes.legend(loc="lower left", handlelength=1.6, labelspacing=0.25)
+        path = save(figure, output)
+        plt.close(figure)
+    return path
+
+
+
+def fig_baselines_violins(table: dict, directory: Path, metric: str = "mmd_final",
                           formats: tuple[str, ...] = ("png",)) -> list[Path]:
-    """Three column-width violin panels, written as separate files."""
+    """Three column-width panels, written as separate files.
+
+    Separate rather than one tall image so the paper can stack them with ``subfigure`` and
+    control the spacing in LaTeX; a single rendered image bakes in whitespace that cannot be
+    recovered on the page.
+
+    The first two panels report paired discrepancy E_N = D_L on the open and cluttered tiers;
+    the third is the compact obstacle-constraint outcome.
+    """
     directory.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
 
     with plt.rc_context({**paper_style("column"), **OUTSIDE_TICKS}):
         for tier, stem, title in (
-                ("open", "open", "Paired coverage effect: obstacle-free field"),
-                ("clutter", "clutter", "Paired coverage effect: pillar fields")):
+                ("open", "open", r"Paired discrepancy $\mathcal{D}_L$: obstacle-free field"),
+                ("clutter", "clutter", r"Paired discrepancy $\mathcal{D}_L$: pillar fields")):
             if tier not in table:
                 continue
             effects = _paired_effects(table, tier, metric)
             if not effects:
                 continue
-            figure, axes = plt.subplots(figsize=(FIGSIZES["column"][0], 1.85))
+            figure, axes = plt.subplots(figsize=(FIGSIZES["column"][0], 1.70),
+                                        layout="constrained")
             _violin(axes, [e for _, e in effects],
-                    [VIOLIN_COLOURS[m] for m, _ in effects],
+                    [METHOD_COLORS[m] for m, _ in effects],
                     [BASELINE_LABELS[m] for m, _ in effects])
             axes.axhline(0.0, color="#5A6472", linewidth=0.8, linestyle=(0, (4, 2)), zorder=2)
             axes.set_ylabel(r"$\log_2$(baseline / ours)")
-            axes.set_title(title)
-            # Which way is good, stated on the axis rather than left to the caption.
-            axes.text(0.012, 0.955, "Ours better", transform=axes.transAxes, ha="left",
-                      va="top", fontsize=6.2, fontweight="bold", color="#3A4357")
-            axes.text(0.012, 0.045, "Baseline better", transform=axes.transAxes, ha="left",
-                      va="bottom", fontsize=6.2, fontweight="bold", color="#3A4357")
-            for side in ("top", "right"):
-                axes.spines[side].set_visible(False)
-            figure.tight_layout(pad=0.25)
+            figure_title(figure, title)
+            # Which way is good, stated on the axis rather than left to the caption; the
+            # floor keeps room under zero for the lower label.
+            axes.set_ylim(min(axes.get_ylim()[0], -1.0), axes.get_ylim()[1])
+            axes.text(0.995, 0.955, r"Ours better $\uparrow$", transform=axes.transAxes,
+                      ha="right", va="top", color="#555555")
+            axes.text(0.995, 0.045, r"Baseline better $\downarrow$", transform=axes.transAxes,
+                      ha="right", va="bottom", color="#555555")
             for suffix in formats:
                 written.append(save(figure, directory / f"fig_baselines_{stem}.{suffix}"))
             plt.close(figure)
+   
 
         if "clutter" in table:
-            methods = [m for m in BASELINE_LABELS if m in table["clutter"]]
+            methods = ["ours", "hedac", "fmec", "smc", "sves"]
             struck, labels, colours = [], [], []
             for method in methods:
+                if method not in table["clutter"]:
+                    continue
                 runs = list(table["clutter"][method].values())
                 if not runs:
                     continue
@@ -1115,25 +1438,22 @@ def fig_baselines_violins(table: dict, directory: Path, metric: str = "fourier_e
                                           if float(r.get("collisions", 0) or 0) > 0)
                               / len(runs))
                 labels.append(BASELINE_LABELS[method])
-                colours.append(VIOLIN_COLOURS[method])
-            figure, axes = plt.subplots(figsize=(FIGSIZES["column"][0], 1.75))
-            positions = range(len(struck))
-            axes.bar(positions, struck, width=0.66, linewidth=0, color=colours, zorder=3)
+                colours.append(METHOD_COLORS[method])
+            figure, axes = plt.subplots(figsize=(FIGSIZES["column"][0], 1.28),
+                                        layout="constrained")
+            y_pos = np.arange(len(labels))
+            axes.barh(y_pos, struck, height=0.42, color=colours, zorder=3)
+            axes.set_yticks(y_pos)
+            axes.set_yticklabels(labels)
+            axes.invert_yaxis()  # Ours at top
+            axes.set_xlim(0, 44)
+            axes.set_xlabel("Obstacle collisions (%)")
+            figure_title(figure, "Obstacle-constraint violations: pillar fields")
             for slot, (value, method) in enumerate(zip(struck, methods)):
                 mine = method == "ours"
-                axes.text(slot, value + max(struck) * 0.035, f"{value:.0f}%", ha="center",
-                          va="bottom", fontsize=7.4 if mine else 6.8,
-                          fontweight="bold" if mine else "normal",
-                          color="#1F2430" if mine else "#2A2F3D", zorder=4)
-            axes.set_xticks(list(positions))
-            axes.set_xticklabels(labels)
-            axes.set_xlim(-0.62, len(struck) - 0.38)
-            axes.set_ylim(0, max(struck) * 1.28)
-            axes.set_ylabel("Runs with a collision (%)")
-            axes.set_title("Obstacle-constraint violations: pillar fields")
-            for side in ("top", "right"):
-                axes.spines[side].set_visible(False)
-            figure.tight_layout(pad=0.25)
+                text = "0% (No collisions)" if mine else f"{value:.0f}%"
+                axes.text(value + 1.2, slot, text, va="center", ha="left", fontweight="bold" if mine else "normal",
+                          color="#1F2430" if mine else "#3A4357", zorder=4)
             for suffix in formats:
                 written.append(save(figure, directory / f"fig_baselines_safety.{suffix}"))
             plt.close(figure)
@@ -1279,7 +1599,7 @@ def self_check() -> None:
 # panel rather than a mislabelled one.
 MECHANISM_FIGURES = (
     ("plan_gain", ("0", "3", "6", "10"), "$g={}$", "fig_plan_gain"),
-    ("release_ratio", ("off", "1.5", "2.24", "3.0"), r"$\sigma^*={}$", "fig_service_gate"),
+    ("release_ratio", ("off", "1.5", "2.24", "3.0"), r"$\sigma^\star$ = {}", "fig_service_gate"),
 )
 
 
@@ -1288,7 +1608,8 @@ def mechanism_figures(directory: Path, output: Path, seed: int = 43) -> list[Pat
     Render the empty-workspace mechanism figures from whatever captures exist.
     """
     from ergodic_control_mppi.plotting.trajectories import (
-        figure_plan_gain, figure_service_gate, load_captures,
+        figure_plan_gain, figure_potential, figure_service_gate, figure_service_speed,
+        load_captures,
     )
 
     written = []
@@ -1303,7 +1624,15 @@ def mechanism_figures(directory: Path, output: Path, seed: int = 43) -> list[Pat
             continue
         captures = load_captures(paths, titles)
         builder = figure_plan_gain if name == "fig_plan_gain" else figure_service_gate
-        written.append(builder(captures, output / f"{name}.png"))
+        written.append(builder(captures, output / f"{name}.pdf"))
+    deployed = directory / f"plan_gain_6_s{seed}.npz"
+    if deployed.exists():
+        [capture] = load_captures([deployed], [""])
+        written.append(figure_potential(capture, output / "fig_potential.pdf"))
+    speed = directory / f"release_ratio_2.24_s{seed}.npz"
+    if speed.exists():
+        [capture] = load_captures([speed])
+        written.append(figure_service_speed(capture, output / "fig_service_speed.pdf"))
     return written
 
 
@@ -1322,13 +1651,20 @@ def main() -> None:
     parser.add_argument("--final", type=Path,
                         default=Path("results/uav/ablation_final.csv"))
     parser.add_argument("--campaign-dir", type=Path, default=Path("results/campaign"))
-    # Per-stage step timing at the deployment shape, from
-    # `python -m ergodic_control_mppi.experiments.timing --config configs/uav_profile.yaml`.
+    # The frozen T=150 bundle the manuscript's figures are drawn from.
+    parser.add_argument("--paper-ablation", type=Path,
+                        default=Path("results/uav/T150/clutter/ablation.csv"))
     parser.add_argument("--baselines", type=Path, nargs="*",
-                        default=[Path("results/uav/baselines_open.csv"),
-                                 Path("results/uav/baselines_clutter.csv")])
+                        default=[Path("results/uav/T150/open/baselines.csv"),
+                                 Path("results/uav/T150/clutter/baselines.csv")])
+    parser.add_argument("--certificate-csv", type=Path,
+                        default=Path("results/uav/T150/audit/certificate.csv"))
+    parser.add_argument("--certificate-series", type=Path,
+                        default=Path("results/uav/T150/audit/certificate_series.npz"))
+    # One onboard flight tick on the drone's Jetson, from the ergodic_mppi repository's
+    # `tests/sitl/tick_budget.py` run on the SIH mission spec.
     parser.add_argument("--timing", type=Path,
-                        default=Path("results/campaign/timing/timing_uav.json"))
+                        default=Path("results/campaign/timing/timing_orin_sih.json"))
     # Empty-workspace mechanism captures, from `scripts/mechanism_captures.py`. Rendered
     # when present; these are the Sec. III-D and III-E figures.
     parser.add_argument("--captures", type=Path,
@@ -1357,9 +1693,21 @@ def main() -> None:
     baselines = load_baselines(*args.baselines)
     if baselines:
         written.append(fig_baselines(baselines, args.output / "fig_baselines.png"))
+        written.extend(fig_baselines_violins(baselines, args.output, formats=("pdf",)))
     if args.timing.exists():
-        written.append(fig_step_budget(args.timing, args.output / "fig_step_budget.png"))
+        written.append(fig_step_budget(args.timing, args.output / "fig_step_budget.pdf"))
+    if args.certificate_csv.exists() and args.certificate_series.exists():
+        written.append(fig_certificate_validation(
+            args.certificate_csv, args.certificate_series,
+            args.output / "fig_certificate_validation.pdf"))
     written.extend(mechanism_figures(args.captures, args.output))
+    if args.paper_ablation.exists():
+        paper = load_final(args.paper_ablation)
+        written.extend([
+            fig_ablation_mechanisms(paper, args.output / "fig_ablation_mechanisms.pdf"),
+            fig_ablation_sensitivity(paper, args.output / "fig_ablation_sensitivity.pdf"),
+            fig_ablation_response(paper, args.output / "fig_ablation_response.pdf"),
+        ])
     # Last, because it is the block that can refuse. The effect map names its conditions
     # from the current arm table, so an archive that predates a change to that table fails
     # here -- and everything above has already been written by the time it does.

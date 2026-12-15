@@ -9,19 +9,25 @@ import numpy as np
 from matplotlib.colors import LinearSegmentedColormap
 from cmcrameri import cm as crameri
 
-# Nature Publishing Group categorical cycle. One hue per entity across figures.
-NPG = (
-    "#E64B35", "#4DBBD5", "#00A087", "#3C5488", "#F39B7F",
-    "#8491B4", "#91D1C2", "#DC0000", "#7E6148", "#B09C85",
-)
-METHOD_COLORS = {
-    "ours": NPG[3],
-    "mppi": NPG[3],
-    "hedac": NPG[1],
-    "sves": NPG[2],
-    "fmec": NPG[4],
-    "smc": NPG[5],
+# Okabe-Ito categorical palette (Wong, Nature Methods 8:441, 2011): every pair used below
+# stays apart under deuteranopia and protanopia. One hue per entity across figures.
+OKABE_ITO = {
+    "blue": "#0072B2", "vermillion": "#D55E00", "green": "#009E73", "orange": "#E69F00",
+    "sky": "#56B4E9", "purple": "#CC79A7", "yellow": "#F0E442", "black": "#000000",
 }
+PRIMARY = OKABE_ITO["blue"]         # ours
+ACCENT = OKABE_ITO["vermillion"]    # signed "worse", theorem bound
+NEUTRAL = "#999999"
+METHOD_COLORS = {
+    "ours": PRIMARY,
+    "mppi": PRIMARY,
+    "hedac": OKABE_ITO["orange"],
+    "sves": OKABE_ITO["green"],
+    "fmec": OKABE_ITO["vermillion"],
+    "smc": OKABE_ITO["sky"],
+}
+#: Target modes 1, 2, 3 on every planar mechanism figure.
+MODE_COLORS = (OKABE_ITO["vermillion"], OKABE_ITO["sky"], OKABE_ITO["green"])
 
 # Categorical palette (Tableau 10 subset). A scenario keeps its color across figures.
 SCENARIO_COLORS = {
@@ -39,24 +45,18 @@ SCENARIO_LINESTYLES = {
     "multiscale": (0, (3, 1, 1, 1)),
 }
 
-PRIMARY = "#4E79A7"
-ACCENT = "#E15759"
-NEUTRAL = "#98A4BA"
+TABLEAU = [OKABE_ITO[k] for k in ("blue", "orange", "green", "vermillion", "sky", "purple",
+                                   "yellow", "black")]  # the default line cycle
 
-TABLEAU = ["#4E79A7", "#F28E2B", "#59A14F", "#E15759",
-           "#B07AA1", "#76B7B2", "#EDC948", "#9C755F"]
-
-# The blue panel of `paper_style`, but with ticks outside and only on the axes that carry a
-# scale. The default puts minor ticks inside on all four sides, which on a filled panel reads
-# as hatching against the fill.
+# `paper_style` already puts ticks outside, on the scaled axes only; this keeps the y minors
+# some figures read against.
 OUTSIDE_TICKS = {
     "xtick.direction": "out", "ytick.direction": "out",
     "xtick.top": False, "ytick.right": False,
     "xtick.minor.visible": False, "ytick.minor.visible": True,
-    "axes.titlesize": 7.5,
 }
 
-SURFACE = "#E2E3E6"  # axes.facecolor; every ramp below is validated against it
+SURFACE = "#FFFFFF"  # axes.facecolor; every ramp below is validated against it
 
 
 def sequential(hue: str = "Blues", low: float = 0.55, high: float = 0.95) -> LinearSegmentedColormap:
@@ -71,7 +71,25 @@ def sequential(hue: str = "Blues", low: float = 0.55, high: float = 0.95) -> Lin
 # white = default, red = worse. Its near-surface midpoint is deliberate -- on a
 # diverging scale zero should read as nothing.
 DIVERGING_CMAP = crameri.roma
-POTENTIAL_CMAP = plt.get_cmap("RdYlBu_r")
+# The paper's two poles, blue low and vermillion high. Signed quantities meet at a light
+# grey, so the neutral value still reads as a line on the white panel (1.9:1) without
+# outweighing the two ends; the potential is a filled field, so it passes through a lighter
+# neutral instead.
+SIGNED_CMAP = LinearSegmentedColormap.from_list(
+    "signed", ["#0072B2", "#7FAED0", "#BDBDBD", "#E3A47F", "#D55E00"]
+)
+POTENTIAL_CMAP = LinearSegmentedColormap.from_list(
+    "potential", ["#0072B2", "#8DB8D6", "#F2F1EF", "#EBA77E", "#D55E00"]
+)
+# Ordered one-way quantities (speed): one hue, a pale but still visible tint to dark, so the
+# two ends differ as much as a line on white allows.
+SPEED_CMAP = LinearSegmentedColormap.from_list(
+    "speed", ["#F9D5B9", "#E69A5E", "#D55E00", "#A33A00"]
+)
+# Discrete counts (revisits): the blue family, light to dark.
+COUNT_CMAP = LinearSegmentedColormap.from_list(
+    "count", ["#BFE0F2", "#56B4E9", "#0072B2", "#003A5C"]
+)
 SEQUENTIAL_CMAP = sequential("Blues")   # magnitude: recency, generic scalars
 EXCESS_CMAP = sequential("Reds")        # magnitude: over-coverage / error
 
@@ -132,25 +150,27 @@ FIGSIZES = {
     "poster": (9.2, 5.4),
 }
 
-# Point sizes as they land on the page, given the widths above. The body text is 10pt and
-# captions are 8pt, so 8pt labels sit exactly at caption size and read as part of the page
-# rather than as something pasted onto it; ticks drop to 7pt (the class's scriptsize) and
-# titles rise to 9pt (its small).
-#
-# "column" and "double" carry the *same* sizes on purpose. They used to differ, which only
-# made sense while both were being rescaled by different factors; at 1:1 a double-width
-# figure with larger type just looks like a different paper.
+# Point sizes as they land on the page, given the widths above. One typeface and one set of
+# sizes across every graphic, as IEEE asks
+# (https://conferences.ieeeauthorcenter.ieee.org/write-your-paper/improve-your-graphics/):
+# every label, tick and legend is 7 pt, titles 8 pt -- the caption size -- which is also the
+# top of Nature's 5-7 pt range.
+TEXT_PT, TITLE_PT = 7.0, 8.0
 _FONT_SIZES = {
-    "column": {"title": 9.0, "label": 8.0, "tick": 7.0, "legend": 7.5},
-    "double": {"title": 9.0, "label": 8.0, "tick": 7.0, "legend": 7.5},
+    "column": {"title": TITLE_PT, "label": TEXT_PT, "tick": TEXT_PT, "legend": TEXT_PT},
+    "double": {"title": TITLE_PT, "label": TEXT_PT, "tick": TEXT_PT, "legend": TEXT_PT},
     "poster": {"title": 16.0, "label": 16.0, "tick": 16.0, "legend": 16.0},
 }
+
+#: Helvetica, on IEEE's list and Nature's. It does not ship on Linux; Nimbus Sans is its
+#: metric clone and typesets identically.
+SANS = ["Helvetica", "Nimbus Sans", "Arial", "Liberation Sans", "DejaVu Sans"]
 
 
 def paper_style(size: str = "column") -> dict[str, Any]:
     """
-    Return rcParams for ``plt.rc_context``.
-    
+    Return rcParams for ``plt.rc_context``: IEEE type rules with a Nature-style layout.
+
     Args:
             size: ``"column"`` (single-column figure), ``"double"`` (full width), or
                 ``"poster"`` (the large sizes the literature figures already use).
@@ -161,77 +181,86 @@ def paper_style(size: str = "column") -> dict[str, Any]:
         raise ValueError(f"size must be one of {sorted(_FONT_SIZES)}, got {size!r}")
     fonts = _FONT_SIZES[size]
     return {
-        # Typography: serif + STIX math, matching the IEEEtran body text.
-        "font.family": "serif",
-        "font.serif": ["STIXGeneral", "DejaVu Serif", "Times New Roman"],
-        "mathtext.fontset": "stix",
+        # Helvetica text and numbers; maths symbols in Computer Modern, the face of the
+        # manuscript's equations (IEEEtran with `times` changes the text font only), so a
+        # symbol in a figure reads as the same symbol in the text. Upright maths -- digits,
+        # log, units -- stays in the text face.
+        "font.family": "sans-serif",
+        "font.sans-serif": SANS,
+        "mathtext.fontset": "custom",
+        "mathtext.rm": "Nimbus Sans",
+        "mathtext.sf": "Nimbus Sans",
+        "mathtext.it": "cmmi10",
+        "mathtext.bf": "cmb10",
+        "mathtext.cal": "cmsy10",
+        "mathtext.fallback": "cm",
         "text.usetex": False,
-        # Palette: a neutral grey panel with a near-white grid. Grey rather than the
-        # blue-grey this used to be, so the panel takes no side among the hues sitting
-        # on it -- with a blue "ours" and a blue-ended diverging scale in the same
-        # paper, a blue panel put a thumb on the scale.
+        # Nature layout: white panel, no grid, open box, ticks out on the scaled axes only.
         "figure.facecolor": "#FFFFFF",
-        "axes.facecolor": SURFACE,
-        "axes.edgecolor": "#A9ABB0",
-        "axes.grid": True,
-        "axes.axisbelow": True,
-        "grid.color": "#EDEEF0",
-        "grid.alpha": 0.9,
-        "grid.linewidth": 0.75 if size != "poster" else 0.9,
-        # SciencePlots "ieee" structure: ticks in, on all four sides, minors on.
-        "xtick.direction": "in",
-        "ytick.direction": "in",
-        "xtick.top": True,
-        "ytick.right": True,
-        "xtick.minor.visible": True,
-        "ytick.minor.visible": True,
-        "xtick.major.size": 2.5,
-        "ytick.major.size": 2.5,
-        "xtick.minor.size": 1.4,
-        "ytick.minor.size": 1.4,
+        "axes.facecolor": "#FFFFFF",
+        "axes.edgecolor": "#222222",
         "axes.linewidth": 0.6,
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "axes.grid": False,
+        "axes.axisbelow": True,
+        "grid.color": "#E6E6E6",
+        "grid.linewidth": 0.5,
+        "xtick.direction": "out",
+        "ytick.direction": "out",
+        "xtick.top": False,
+        "ytick.right": False,
+        "xtick.minor.visible": False,
+        "ytick.minor.visible": False,
+        "xtick.major.size": 3.0,
+        "ytick.major.size": 3.0,
+        "xtick.minor.size": 1.5,
+        "ytick.minor.size": 1.5,
+        "xtick.major.width": 0.6,
+        "ytick.major.width": 0.6,
+        "xtick.minor.width": 0.5,
+        "ytick.minor.width": 0.5,
         "lines.linewidth": 1.0,
-        "lines.markersize": 3.0,
-        "legend.frameon": True,
-        "legend.framealpha": 0.85,
-        "legend.edgecolor": "#A9ABB0",
+        "lines.markersize": 4.0,
+        "legend.frameon": False,
         "legend.borderpad": 0.3,
         "legend.handlelength": 1.6,
         "axes.prop_cycle": mpl.cycler(color=TABLEAU),
         "figure.figsize": FIGSIZES[size],
         "axes.titlesize": fonts["title"],
         "axes.titleweight": "bold",
+        "axes.titlelocation": "left",
         "axes.labelsize": fonts["label"],
         "xtick.labelsize": fonts["tick"],
         "ytick.labelsize": fonts["tick"],
         "legend.fontsize": fonts["legend"],
+        "legend.title_fontsize": fonts["legend"],
+        "font.size": fonts["label"],
         "figure.titlesize": fonts["title"],
+        "figure.titleweight": "bold",
+        # Glyphs stay text and are embedded (IEEE: embed fonts or outline them).
+        "pdf.fonttype": 42,
+        "ps.fonttype": 42,
+        "svg.fonttype": "none",
         "savefig.facecolor": "#FFFFFF",
         "savefig.edgecolor": "#FFFFFF",
         "savefig.bbox": "tight",
-        "savefig.pad_inches": 0.05,
+        "savefig.pad_inches": 0.03,
     }
 
 
-#: Nature research-figure geometry, in millimetres:
-#: https://research-figure-guide.nature.com/figures/building-and-exporting-figure-panels/
-#: One column is 89 mm, two are 183 mm, and nothing may exceed 170 mm of height because the
-#: legend has to fit on the page beneath it.
-NATURE_WIDTH_MM = {"single": 89.0, "double": 183.0}
+#: Figure widths in millimetres: the IEEEtran column and text widths (252 pt, 516 pt), which
+#: are also Nature's single (89 mm) and double (183 mm) columns to within 1.5 mm.
+NATURE_WIDTH_MM = {"single": 252 / 72.27 * 25.4, "double": 516 / 72.27 * 25.4}
 NATURE_MAX_HEIGHT_MM = 170.0
-
-#: Arial and Helvetica are what the guide names. Neither ships on Linux, so the stack falls
-#: through to their metrically exact clones -- Liberation Sans is Arial's, Nimbus Sans is
-#: Helvetica's -- which typeset identically rather than approximately.
-NATURE_SANS = ["Arial", "Helvetica", "Liberation Sans", "Nimbus Sans", "DejaVu Sans"]
 
 
 def nature_style(width: str = "double", height_mm: float = 60.0) -> dict[str, Any]:
     """
-    rcParams for a figure built to the Nature research-figure specification.
-    
+    :func:`paper_style` at a width and height given in millimetres.
+
     Args:
-            width: ``"single"`` (89 mm) or ``"double"`` (183 mm).
+            width: ``"single"`` (one column) or ``"double"`` (full text width).
             height_mm: Figure height; must not exceed :data:`NATURE_MAX_HEIGHT_MM`.
     Returns:
             rcParams for ``plt.rc_context``.
@@ -244,50 +273,36 @@ def nature_style(width: str = "double", height_mm: float = 60.0) -> dict[str, An
         raise ValueError(
             f"height {height_mm} mm exceeds the {NATURE_MAX_HEIGHT_MM} mm page allowance"
         )
-    return {
-        "font.family": "sans-serif",
-        "font.sans-serif": NATURE_SANS,
-        # stixsans, not dejavusans: the sans-serif requirement applies to the maths too, and
-        # DejaVu's mathtext has no \mathcal, which the field-gain symbols need.
-        "mathtext.fontset": "stixsans",
-        "text.usetex": False,
-        "figure.facecolor": "#FFFFFF",
-        "axes.facecolor": "#FFFFFF",
-        "axes.edgecolor": "#222222",
-        "axes.linewidth": 0.5,
-        "axes.grid": False,
-        "xtick.direction": "out",
-        "ytick.direction": "out",
-        "xtick.major.size": 2.0,
-        "ytick.major.size": 2.0,
-        "xtick.major.width": 0.5,
-        "ytick.major.width": 0.5,
-        "xtick.minor.visible": False,
-        "ytick.minor.visible": False,
-        "lines.linewidth": 0.8,
-        "lines.markersize": 3.0,
-        "legend.frameon": False,
-        "axes.titlesize": 7,
-        "axes.labelsize": 6,
-        "xtick.labelsize": 5,
-        "ytick.labelsize": 5,
-        "legend.fontsize": 5.5,
-        "figure.titlesize": 7,
+    return paper_style("column" if width == "single" else "double") | {
         "figure.figsize": (NATURE_WIDTH_MM[width] / 25.4, height_mm / 25.4),
-        # Keep glyphs as text so the exported PDF has editable layers.
-        "pdf.fonttype": 42,
-        "ps.fonttype": 42,
-        "svg.fonttype": "none",
-        "savefig.facecolor": "#FFFFFF",
-        "savefig.edgecolor": "#FFFFFF",
-        "savefig.bbox": "tight",
-        "savefig.pad_inches": 0.02,
     }
 
 
-def save(figure, path: str | Path, dpi: int = 300) -> Path:
-    """Write ``figure`` to ``path``, creating parent directories."""
+def figure_title(figure, text: str, pinned: bool = False):
+    """Put a figure's title flush with its left edge, the one place every figure titles.
+
+    Args:
+            figure: The figure.
+            text: Title text.
+            pinned: Pin it to the top edge, for figures whose panels are placed by hand below
+                a reserved band; otherwise ``layout="constrained"`` reserves the room.
+    """
+    if pinned:
+        return figure.suptitle(text, x=0.0, y=1.0, ha="left", va="top")
+    return figure.suptitle(text, x=0.0, ha="left")
+
+
+def save(figure, path: str | Path, dpi: int = 300, crop: bool = True) -> Path:
+    """Write ``figure`` to ``path``, creating parent directories.
+
+    Args:
+            figure: The figure.
+            path: Destination.
+            dpi: Raster resolution.
+            crop: Crop to the drawn content; ``False`` keeps the whole page, so panels laid out
+                symmetrically stay centred under a left-aligned title.
+    """
     output = Path(path)
     output.parent.mkdir(parents=True, exist_ok=True)
-    figure.savefig(output, dpi=dpi)
+    figure.savefig(output, dpi=dpi, **({} if crop else {"bbox_inches": figure.bbox_inches}))
     return output
